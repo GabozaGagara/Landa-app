@@ -1,7 +1,7 @@
 // LANDA app shell: static public code only, never private financial data.
 // Allows an already-opened device to reopen its interface when GitHub Pages
 // is temporarily unreachable. Cloud synchronization remains a separate check.
-const CACHE_NAME = 'landa-public-shell-v1-20261125';
+const CACHE_NAME = 'landa-public-shell-v2-20261202';
 const PUBLIC_FILES = [
   'index.html',
   'js/landa-aux-sync-core.mjs',
