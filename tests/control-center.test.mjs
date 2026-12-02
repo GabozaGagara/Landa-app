@@ -1,46 +1,36 @@
-import test from 'node:test';
+import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const src=readFileSync('js/landa-control-center.js','utf8');
-function mock(){
- const els={};
- class Element{
-  constructor(id){this.id=id;this.innerHTML='';this.value='';this.hidden=false;this.listeners={};this.style={};this.elements={namedItem:()=>({value:''})}}
-  addEventListener(type,listener){this.listeners[type]=listener}
-  insertAdjacentElement(where,node){this.inserted=node}
- }
- const el=id=>els[id]||(els[id]=new Element(id));
- const doc={head:{appendChild(){}},createElement(tag){return new Element(tag)},getElementById:el};
- const win={addEventListener(){},print(){}};
- const data={suppliers:[{id:'anna',name:'Анна'}],invoices:[{
-  id:'i1',supplierId:'anna',date:'2026-10-28',number:'TRACK1',tracking:'TRACK1',status:'ready',
-  items:[{name:'Товар',qty:1,price:100}],total:100,goodsCost:100,
-  submittedAt:'2026-10-28T00:00:00Z',accrued:false,reviewStatus:'pending'
- }],payments:[],allocations:[],cash:[],openings:{RUB:0,USD:0,CARD:0,AVITO:0}};
- let persisted;
- const save=()=>{persisted=structuredClone(data);return true};
- const f=new Function('ops','state','saveOps','renderOps','document','window','confirm','alert','setTimeout','clearTimeout',src+'\nreturn {saveOps,window};');
- const v=f(data,{rows:[]},save,()=>{},doc,win,()=>true,()=>{},()=>{},()=>{});
- return {v,data,el,get persisted(){return persisted}};
-}
-test('dashboard initializes and review action is offered',()=>{
- const {el}=mock();
- assert.ok(el('dashboardKpis').inserted);
- assert.match(el('lcReview').innerHTML,/data-lc-approve/);
- assert.match(el('lcMetrics').innerHTML,/100,00/);
+
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const backup=readFileSync(new URL('../js/landa-local-backups.js',import.meta.url),'utf8');
+
+test('discontinued Control Center is not loaded by LANDA',()=>{
+ assert.doesNotMatch(html,/<script[^>]+src=["']\.\/js\/landa-control-center\.js/);
+ assert.doesNotMatch(html,/id=["']landaControlCenter["']/);
 });
-test('profit uses purchase exchange rate and ruble-denominated expenses',()=>{
- const {v}=mock();
- const p=v.window.LANDA_CONTROL.profit({qty:2,saleRub:500,costUsd:100,rate:2,feesRub:25,deliveryRub:50});
- assert.deepEqual(p,{gross:100000,purchase:40000,fees:7500,net:52500});
+test('supplier-submitted invoices still need owner approval in the normal invoice view',()=>{
+ assert.match(html,/data-approve-supplier-invoice=/);
+ assert.match(html,/function approveSupplierInvoice\(id\)/);
+ assert.match(html,/i\.submittedAt&&i\.reviewStatus!=='approved'/);
+ assert.match(html,/if\(i\.submittedAt&&i\.reviewStatus!=='approved'\)/);
+ assert.match(html,/askConfirm\('Проверил накладную/);
 });
-test('review transition persists an audit event',()=>{
- const app=mock();
- app.data.invoices[0].reviewStatus='approved';
- assert.equal(app.v.saveOps(),true);
- assert.ok(app.persisted.auditTrail.some(x=>x.type==='review'));
+test('owner approval preserves finance/cash and records an audit event',()=>{
+ const start=html.indexOf('function approveSupplierInvoice(id){');
+ const end=html.indexOf('function chargeCdek(id){',start);
+ assert.ok(start>=0&&end>start);
+ const source=html.slice(start,end);
+ assert.match(source,/type:'review'/);
+ assert.match(source,/reviewStatus='approved'/);
+ assert.match(source,/if\(!saveOps\(\)\)/);
+ assert.doesNotMatch(source,/ops\.cash\s*=|ops\.payments\s*=/);
 });
-test('unbilled supplier invoices are excluded from accrual and flagged',()=>{
- const {v}=mock();
- assert.equal(v.window.LANDA_CONTROL.getIssues().length,0);
+test('financial device backups keep working without Control Center',()=>{
+ assert.match(html,/id="lcMakeBackup"/);
+ assert.match(html,/id="lcListBackups"/);
+ assert.match(html,/src="\.\/js\/landa-local-backups\.js"/);
+ assert.doesNotMatch(backup,/if\(!\$\('lcMakeBackup'\)\)return/);
+ assert.match(backup,/window\.addEventListener\('landa:data-changed'/);
+ assert.match(backup,/ensureInitialBackup\(\)/);
 });
