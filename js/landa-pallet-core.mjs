@@ -76,6 +76,23 @@ export function palletValidate(book){
   ids.add(session.id);return session;
  })};
 }
+// Non-destructive import of mobile JSON backups into an existing device.
+// New sessions are added; differing versions of an existing session require
+// manual review and are NEVER silently overwritten.
+export function palletMergeArchives(current,incoming){
+ const local=palletValidate(current),external=palletValidate(incoming);
+ const existing=new Map(local.sessions.map(s=>[s.id,s]));
+ const sessions=local.sessions.slice(),conflicts=[];
+ let added=0,unchanged=0;
+ for(const session of external.sessions){
+  const prior=existing.get(session.id);
+  if(!prior){
+   sessions.push(session);existing.set(session.id,session);added++;
+  }else if(JSON.stringify(prior)===JSON.stringify(session))unchanged++;
+  else conflicts.push({id:session.id,name:prior.name||session.name});
+ }
+ return {book:palletValidate({version:1,sessions}),added,unchanged,conflicts};
+}
 const modify=(book,id,callback)=>{
  const b=palletValidate(book),index=b.sessions.findIndex(s=>s.id===id);
  if(index<0)throw Error('Приёмка не найдена');
