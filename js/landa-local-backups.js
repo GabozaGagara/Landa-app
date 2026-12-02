@@ -3,7 +3,7 @@
 'use strict';
 if(typeof ops==='undefined'||typeof state==='undefined')return;
 const $=id=>document.getElementById(id);
-if(!$('lcMakeBackup'))return;
+// Run even when the optional Control Center module is disabled.
 const name='landa_safe_snapshots_v1',store='versions',maxStored=80;
 const esc=x=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 let timer=0,inFlight=false,lastSignature='',pendingUrgent=false;
@@ -77,7 +77,8 @@ async function listBackups(){
  try{
   db=await openDatabase();
   const list=(await readAll(db)).sort((a,b)=>b.id.localeCompare(a.id));
-  const area=$('lcBackups');area.innerHTML=list.map(x=>'<div class="lc-row"><div><b>'+esc(new Date(x.at).toLocaleString('ru-RU'))+'</b><p>'+esc(x.type)+' · '+(x.data.length/1024).toFixed(0)+' КБ</p></div><button type="button" class="lc-btn" data-lc-download-version="'+esc(x.id)+'">Скачать JSON</button></div>').join('')||'<p class="lc-muted">Резервных версий пока нет.</p>';
+  const area=$('lcBackups');
+  if(area)area.innerHTML=list.map(x=>'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;border:1px solid #e3ebf5;border-radius:8px"><div><b>'+esc(new Date(x.at).toLocaleString('ru-RU'))+'</b><p>'+esc(x.type)+' · '+(x.data.length/1024).toFixed(0)+' КБ</p></div><button type="button" class="btn" data-lc-download-version="'+esc(x.id)+'">Скачать JSON</button></div>').join('')||'<p>Резервных версий пока нет.</p>';
   status('На этом устройстве '+list.length+' резервных версий. Восстановление доступно через встроенный импорт LANDA.');
  }catch(e){status('Не удалось прочитать резервные версии: '+e.message)}
  finally{if(db)db.close()}
@@ -92,9 +93,9 @@ async function downloadVersion(id){
  }catch(e){status('Не удалось скачать версию: '+e.message)}
  finally{if(db)db.close()}
 }
-$('lcMakeBackup').addEventListener('click',async()=>{await createBackup(true);await listBackups()});
-$('lcListBackups').addEventListener('click',listBackups);
-$('lcBackups').addEventListener('click',e=>{const b=e.target.closest('[data-lc-download-version]');if(b)downloadVersion(b.dataset.lcDownloadVersion)});
+if($('lcMakeBackup'))$('lcMakeBackup').addEventListener('click',async()=>{await createBackup(true);await listBackups()});
+if($('lcListBackups'))$('lcListBackups').addEventListener('click',listBackups);
+if($('lcBackups'))$('lcBackups').addEventListener('click',e=>{const b=e.target.closest('[data-lc-download-version]');if(b)downloadVersion(b.dataset.lcDownloadVersion)});
 window.addEventListener('landa:data-changed',event=>{
  clearTimeout(timer);
  if(event?.detail?.urgent){void createBackup(false,true);return;}
