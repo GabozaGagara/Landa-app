@@ -26,6 +26,7 @@ if(typeof document!=='undefined'){
   return {repo:cfg.repo,token,remember:!!cfg.remember};
  }
  function info(message,isError=false){
+  window.dispatchEvent(new CustomEvent('landa:aux-sync-status',{detail:{message,isError}}));
   const status=el('ghExtraStatus');
   if(status){status.textContent=message;status.style.color=isError?'#b13b4b':'#376382';}
   const sidebar=el('githubExtraSide');
@@ -105,6 +106,26 @@ if(typeof document!=='undefined'){
   if((el('exAmount')?.value||'').trim()||(el('exDescription')?.value||'').trim())return true;
   return false;
  }
+ // Read-only cloud inspection: safe even while a pallet intake form is open.
+ // Never overwrites or reloads local data.
+ async function checkPallets(){
+  const cfg=settings();
+  if(!cfg){info('⚠ GitHub не настроен для приёмок на этом устройстве. Скачай архив JSON и подключи автоматическую синхронизацию.',true);return}
+  try{
+   await verifyPrivate(cfg);
+   const remote=await getCloud(cfg),cloud=remote?.aux||emptyAux();
+   const local=validateDomain(parseLocalAux(localStorage));
+   const remoteSessions=cloud.collections.pallets,localSessions=local.collections.pallets;
+   const pending=Object.values(localSessions).filter(x=>!Object.prototype.hasOwnProperty.call(remoteSessions,x.id)||
+    JSON.stringify(remoteSessions[x.id])!==JSON.stringify(x));
+   if(pending.length){
+    const sample=pending.slice(0,3).map(x=>x.name||x.id).join('; ');
+    info('⚠ НЕ В ОБЛАКЕ: '+pending.length+' приёмок или исправлений (в т. ч. '+sample+'). На этом устройстве '+Object.keys(localSessions).length+', в GitHub '+Object.keys(remoteSessions).length+'. Сохрани «Архив JSON», закрой окно приёмки и проверь синхронизацию.',true);
+   }else{
+    info('✓ Проверено напрямую в GitHub: все '+Object.keys(localSessions).length+' местных приёмок есть в облаке. Всего в GitHub '+Object.keys(remoteSessions).length+'.');
+   }
+  }catch(e){info('⚠ Не удалось проверить приёмки в GitHub: '+e.message+'. Сохрани «Архив JSON» на этом устройстве.',true)}
+ }
  function notifyUpdated(){
   info('✓ Дополнительные данные обновлены из облака.');
   window.dispatchEvent(new Event('landa:aux-cloud-updated'));
@@ -116,12 +137,18 @@ if(typeof document!=='undefined'){
   const cfg=settings();
   if(!cfg){info('Доп. данные: подключите GitHub и включите автосинхронизацию.');return}
   if(busy){pending=true;return}
-  if(unsafeToReload()){pending=true;return}
+  if(unsafeToReload()){
+   pending=true;
+   info('⏳ Приёмка ещё открыта или редактируется. Локальные данные сохранены, облако не проверено. Закрой окно приёмки после сохранения JSON — синхронизация запустится.',true);
+   return;
+  }
   busy=true;last=Date.now();
   try{
    const originalRaw=liveRaw(),local=validateDomain(parseLocalAux(localStorage)),base=getBase(cfg);
    await verifyPrivate(cfg);
    const remote=await getCloud(cfg),cloud=remote?.aux||emptyAux();
+   const missing=Object.values(local.collections.pallets).filter(x=>!Object.prototype.hasOwnProperty.call(cloud.collections.pallets,x.id));
+   if(missing.length)info('⏳ '+missing.length+' приёмок только на устройстве; проверяю и передаю в GitHub. Не удаляй местный архив.',true);
    const outcome=mergeAux(base,local,cloud);
    if(outcome.conflicts.length){
     paused=true;
@@ -146,6 +173,10 @@ if(typeof document!=='undefined'){
     const result=await request(cfg,'PUT',merged,remote?.sha||'');
     if(![200,201].includes(result.status)||!result.data?.content?.sha)
      throw Error('GitHub не подтвердил сохранение дополнительного журнала.');
+    // A GitHub PUT response alone is not proof that another device can read it.
+    const verified=await getCloud(cfg);
+    if(!verified||!auxEqual(verified.aux,merged))
+     throw Error('Облако не подтвердило прочтение сохранённых приёмок. Локальные записи не удалены.');
    }
    // A new baseline is saved ONLY after the cloud has accepted the write.
    // Re-check that no local edit arrived while the GitHub PUT was in flight.
@@ -160,7 +191,7 @@ if(typeof document!=='undefined'){
    setBase(cfg,merged);
    paused=false;errors=0;
    if(localChanged)notifyUpdated();
-   else info('✓ Расходы, сверка, паллеты и настройки приёмки синхронизированы.');
+   else info('✓ Подтверждено GitHub: расходы, сверка и '+Object.keys(merged.collections.pallets).length+' приёмок синхронизированы.');
   }catch(e){
    errors++;
    info('⚠ Синхронизация дополнительных данных: '+e.message,true);
@@ -177,7 +208,13 @@ if(typeof document!=='undefined'){
   clearTimeout(timer);
   timer=setTimeout(()=>void sync(),delay);
  }
- window.addEventListener('landa:aux-data-changed',()=>schedule(1600));
+ window.addEventListener('landa:aux-data-changed',()=>{
+  info('⏳ Данные приёмки сохранены на устройстве. Отправка в GitHub ещё не подтверждена.',true);
+  schedule(1600);
+ });
+ // Pallet intake lives inside a dialog. Resume cloud sync immediately after
+ // it closes, instead of relying on mobile background timers or page reloads.
+ document.addEventListener('close',()=>schedule(700),true);
  window.addEventListener('landa:github-config-saved',()=>schedule(1000));
  window.addEventListener('landa:github-disconnected',()=>{
   clearTimeout(timer);info('Дополнительная синхронизация отключена.');
@@ -188,5 +225,5 @@ if(typeof document!=='undefined'){
  const btn=el('ghExtrasNow');if(btn)btn.addEventListener('click',()=>schedule(0));
  if(settings())schedule(2200);
  else info('Доп. данные: для автосинхронизации нужно подключить GitHub.');
- window.LANDA_AUX_SYNC={syncNow:()=>schedule(0)};
+ window.LANDA_AUX_SYNC={syncNow:()=>schedule(0),checkPallets};
 }
