@@ -146,7 +146,7 @@ test('supplier submit is unaccrued, review-pending, auditable and deduplicated',
  }finally{globalThis.fetch=original}
 });
 
-test('public HTML and JavaScript remain parseable and include control modules',()=>{
+test('public HTML and JavaScript remain parseable after disabling Control Center',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const portal=readFileSync(new URL('../supplier.html',import.meta.url),'utf8');
  for(const page of [html,portal]){
@@ -156,7 +156,8 @@ test('public HTML and JavaScript remain parseable and include control modules',(
    assert.doesNotThrow(()=>new Function(match[2]));
   }
  }
- assert.match(html,/js\/landa-control-center\.js/);
+ assert.doesNotMatch(html,/js\/landa-control-center\.js/);
+ assert.match(html,/function approveSupplierInvoice\(id\)/);
  assert.match(html,/js\/landa-local-backups\.js/);
  assert.match(html,/js\/landa-receiving-ui\.mjs/);
  assert.match(html,/js\/landa-moysklad-ui\.mjs/);
