@@ -2,7 +2,7 @@
 import {
  PALLET_STORAGE_KEY,palletEmpty,palletValidate,palletCreate,palletSelect,
  palletAdd,palletEditEntry,palletRemoveEntry,palletClose,palletSummary,palletSuggestions,
- palletInvoiceKey,palletInvoiceSnapshot,palletShortNumber,palletCSV
+ palletInvoiceKey,palletInvoiceSnapshot,palletShortNumber,palletCSV,palletMergeArchives
 } from './landa-pallet-core.mjs';
 import {palletSettlementEligibility} from './landa-pallet-settlement.mjs';
 import {palletStockReport,palletStockCSV} from './landa-pallet-stock.mjs';
@@ -54,7 +54,8 @@ if(typeof document!=='undefined'&&typeof ops!=='undefined'&&document.getElementB
  panel.innerHTML=[
   '<div class="pl-box"><div class="pl-head"><div><h3>🚚 Приёмка смешанного паллета в СДЭК</h3><div class="pl-muted">Сначала отметь накладные, затем добавляй товар с каждой в любом порядке. Одна запись — найденное место или группа одинаковых мест. История сохраняет последовательность погрузки.</div></div><button type="button" class="rc-btn rc-btn-primary" id="plNew">＋ Новая приёмка</button></div>',
   '<div class="pl-select-row"><label>Текущая приёмка<select id="plSessions"></select></label><button type="button" class="rc-btn" id="plCloseSession">Завершить</button>',
-  '<button type="button" class="rc-btn" id="plExportCSV">↓ Итог + журнал CSV</button><button type="button" class="rc-btn" id="plExportJSON">↓ Архив JSON</button><button type="button" class="rc-btn" id="plImportJSON">↑ Импорт JSON</button><input id="plImportFile" type="file" accept=".json,application/json" hidden></div>',
+  '<button type="button" class="rc-btn" id="plExportCSV">↓ Итог + журнал CSV</button><button type="button" class="rc-btn" id="plExportJSON">↓ Архив JSON</button><button type="button" class="rc-btn" id="plImportJSON">↑ Добавить из JSON</button><button type="button" class="rc-btn" id="plCloudCheck">☁ Проверить облако</button><input id="plImportFile" type="file" accept=".json,application/json" hidden></div>',
+  '<div id="plSyncStatus" role="status" aria-live="polite" class="pl-muted" style="padding:8px 10px;border:1px solid #d5e0ef;border-radius:8px;margin:6px 0">☁ Приёмки сохраняются на этом устройстве. После записи проверь облачную копию — кнопка «Проверить облако».</div>',
   '<div id="plOverview" class="pl-banners"></div><div id="plInfo" class="pl-muted" role="status" aria-live="polite"></div></div>',
   '<div class="pl-box" id="plChooseBlock"><h3>1. Выбери накладные</h3>',
   '<div class="pl-muted">Номер показывается по последним 4 цифрам. Чтобы не перепутать похожие номера, рядом указан поставщик; при совпадении последних цифр показывается дополнительная часть номера. Используется полный ID накладной.</div>',
@@ -91,6 +92,14 @@ if(typeof document!=='undefined'&&typeof ops!=='undefined'&&document.getElementB
  const invoiceByKey=key=>getInvoices().find(i=>palletInvoiceKey(i)===key);
  const say=(message,error=false)=>{const slot=$('plInfo');slot.textContent=message;slot.style.color=error?'#b13746':'#17614b'};
  const blocked=()=>{if(!infoError)return false;say(infoError,true);return true};
+ const setPalletCloudStatus=(message,isError=false)=>{
+  const area=$('plSyncStatus');if(!area)return;
+  area.textContent=message;
+  area.style.color=isError?'#a23b38':'#295d6d';
+ };
+ window.addEventListener('landa:aux-sync-status',event=>{
+  if(event.detail?.message)setPalletCloudStatus(event.detail.message,!!event.detail.isError);
+ });
  const persist=(next,allowRecovery=false)=>{
   const raw=JSON.stringify(next);
   try{
@@ -98,7 +107,9 @@ if(typeof document!=='undefined'&&typeof ops!=='undefined'&&document.getElementB
     throw Error('Журнал был изменён в другой вкладке. Не перезаписывайте его: перезагрузите LANDA, чтобы увидеть последние записи.');
    localStorage.setItem(PALLET_STORAGE_KEY,raw);
    if(localStorage.getItem(PALLET_STORAGE_KEY)!==raw)throw Error('Хранилище не подтвердило запись');
-   savedRaw=raw;book=next;window.dispatchEvent(new Event('landa:aux-data-changed'));return true;
+   savedRaw=raw;book=next;
+   setPalletCloudStatus('⏳ Приёмки сохранены на устройстве, отправка в GitHub ещё не подтверждена.',true);
+   window.dispatchEvent(new Event('landa:aux-data-changed'));return true;
   }catch(e){say('Не удалось сохранить приёмку: '+e.message+'. Проверь память браузера.',true);return false}
  };
  const download=(value,file,type)=>{
@@ -439,17 +450,32 @@ if(typeof document!=='undefined'&&typeof ops!=='undefined'&&document.getElementB
   if(blocked())return;
   download(JSON.stringify(book,null,2),'LANDA-СДЭК-архив-приёмок-'+day()+'.json','application/json;charset=utf-8');
  });
+ $('plCloudCheck').addEventListener('click',()=>{
+  if(!window.LANDA_AUX_SYNC?.checkPallets){
+   setPalletCloudStatus('⚠ Синхронизация не загружена. Проверь соединение и настройки GitHub.',true);return;
+  }
+  setPalletCloudStatus('☁ Проверяю, какие приёмки действительно сохранены в GitHub…');
+  void window.LANDA_AUX_SYNC.checkPallets();
+ });
  $('plImportJSON').addEventListener('click',()=>$('plImportFile').click());
  $('plImportFile').addEventListener('change',async e=>{
   const file=e.target.files?.[0];e.target.value='';if(!file)return;
   try{
    if(file.size>10000000)throw Error('Архив слишком большой (максимум 10 МБ)');
    const data=palletValidate(JSON.parse(await file.text()));
-   if(!confirm('ЗАМЕНИТЬ местный архив ('+book.sessions.length+' приёмок) на '+data.sessions.length+' приёмок из файла? Перед заменой сохраните свой архив JSON.'))return;
-   // Allow a valid import to recover from a corrupted local file.
-   if(!persist(data,true))return;
-   infoError='';currentId=data.sessions.at(-1)?.id||'';activeInvoice='';editingEntry='';
-   render();say('✓ Архив приёмок загружен. Действующие накладные и финансы не изменены.');
+   if(blocked())return;
+   const result=palletMergeArchives(book,data);
+   const collisions=result.conflicts.length,importedId=data.sessions.find(s=>!book.sessions.some(p=>p.id===s.id))?.id;
+   if(!result.added){
+    say(collisions?'⚠ Добавлять нечего. '+collisions+' приёмок с одинаковыми ID имеют разные версии; существующие записи не заменены. Сохрани оба архива для ручной сверки.':'Архив не содержит новых приёмок, существующие записи сохранены.',!!collisions);
+    return;
+   }
+   if(!confirm('Добавить '+result.added+' новых приёмок из JSON? Уже имеющиеся '+book.sessions.length+' приёмок останутся без изменений.'+
+     (collisions?' '+collisions+' различающихся приёмок будут ПРОПУЩЕНЫ, не заменены.':'')+
+     ' Перед импортом желательно скачать текущий архив JSON.'))return;
+   if(!persist(result.book))return;
+   currentId=importedId||currentId;activeInvoice='';editingEntry='';
+   render();say('✓ Добавлено '+result.added+' приёмок. Старые приёмки сохранены.'+(collisions?' ⚠ Пропущено '+collisions+' конфликтующих приёмок — сравни JSON-файлы.':''),!!collisions);
   }catch(err){say('Ошибка импорта: '+err.message,true)}
  });
  window.LANDA_PALLET={open,hide,render,storageKey:PALLET_STORAGE_KEY};
