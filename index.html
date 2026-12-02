@@ -720,6 +720,8 @@ function invoiceRow(i,compact=false){
  const charged=invoiceAccrued(i),p=invoicePaid(i.id),due=invoiceDue(i),avail=supplierTotals(i.supplierId).advance;
  const canApply=charged&&due>0&&avail>0,items=Array.isArray(i.items)?i.items:[],status=statusCode(i),good=Number.isFinite(i.goodsCost)?i.goodsCost:Math.max(0,(Number(i.total)||0)-(i.includeDelivery?(Number(i.deliveryCost)||0):0)),legacyShipping=!i.isOpening&&!i.includeDelivery&&Number(i.deliveryCost)>0;
  const selectStatus=i.isOpening?'':`<select class="invoice-status-select" data-invoice-status="${esc(i.id)}" aria-label="Статус накладной ${esc(i.number)}">${Object.entries(CDEK_STATUS).map(([id,label])=>`<option value="${id}" ${status===id?'selected':''}>${label}</option>`).join('')}</select>`;
+ const approvalAction=i.submittedAt&&i.reviewStatus!=='approved'?
+  `<button class="ops-mini" data-approve-supplier-invoice="${esc(i.id)}" type="button">Проверить и подтвердить</button>`:'';
  const actions=i.isOpening?'':`${charged?`<button class="ops-mini" data-uncharge="${esc(i.id)}" type="button">${p>0?'Отменить начисление и зачёт':'Отменить начисление'}</button>`:status==='delivered'?`<button class="ops-mini" data-charge="${esc(i.id)}" type="button">Начислить поставщику</button>`:''}`;
  const trackActions=(!i.isOpening&&i.tracking)?`<button type="button" class="ops-mini" data-copy-track="${esc(i.tracking)}" title="Скопировать номер отслеживания">Копировать трек</button><a class="ops-mini" data-cdek-open="${esc(i.tracking)}" href="https://www.cdek.ru/ru/tracking/" target="_blank" rel="noopener noreferrer" title="Скопировать номер накладной и открыть отслеживание СДЭК">СДЭК ↗</a>`:'';
  return `<tr><td class="nowrap"><strong>${esc(dateText(i.date))}</strong><small>${esc(supName(i.supplierId))}</small></td>
@@ -727,7 +729,7 @@ function invoiceRow(i,compact=false){
  <td>${items.length?`<details><summary class="op-linklike">${items.length} тов. · состав</summary><div class="op-help">${items.map(it=>`<div>${esc(it.name)}${it.sku?' ['+esc(it.sku)+']':''} — ${fmt.format(it.qty)} × ${cashFmt(it.price,'USD')}</div>`).join('')}</div></details>`:i.isOpening?'<span class="ops-smallnote">Исторический начальный долг · товары не требуются</span>':'<span class="ops-smallnote">Укажи товары в редакторе</span>'}</td>
  <td class="right nowrap"><strong>${cashFmt(i.total,'USD')}</strong><small>Товар: ${cashFmt(good,'USD')}</small><small>Доставка: ${cashFmt(i.deliveryCost||0,'USD')}${legacyShipping?' · ⚠ не включена в старую сумму':' · включена в сумму'}</small>${legacyShipping?`<small class="negative">С доставкой: ${cashFmt(fromCents(shipmentTotalCents(i)),'USD')}. Для обновления долга откройте «Изменить».</small>`:''}<small>${charged?'Начислено':'Ожидает начисления'}</small></td>
  <td>${moneyStatus(i)}<small>${!charged?'На баланс не влияет':due>0?'Долг: '+cashFmt(due,'USD'):'Закрыта полностью'}</small>${charged?`<small>Зачтено: ${cashFmt(p,'USD')}</small>${invoiceAllocationMarkup(i.id)}`:''}</td>
- <td class="ops-td-actions">${trackActions} ${actions} ${p>0?`<button class="ops-mini" type="button" data-reverse-allocation="${esc(i.id)}">Снять зачёт</button>`:''} ${canApply?`<button class="ops-mini" type="button" data-apply="${esc(i.id)}">Зачесть аванс</button>`:''} ${!compact&&!i.isOpening?`<button class="ops-mini" type="button" data-edit-invoice="${esc(i.id)}">Изменить</button>`:''} ${!compact?`<button class="ops-mini danger" type="button" data-delete-invoice="${esc(i.id)}">Удалить</button>`:''}</td></tr>`
+ <td class="ops-td-actions">${trackActions} ${approvalAction} ${actions} ${p>0?`<button class="ops-mini" type="button" data-reverse-allocation="${esc(i.id)}">Снять зачёт</button>`:''} ${canApply?`<button class="ops-mini" type="button" data-apply="${esc(i.id)}">Зачесть аванс</button>`:''} ${!compact&&!i.isOpening?`<button class="ops-mini" type="button" data-edit-invoice="${esc(i.id)}">Изменить</button>`:''} ${!compact?`<button class="ops-mini danger" type="button" data-delete-invoice="${esc(i.id)}">Удалить</button>`:''}</td></tr>`
 }
 function invoicesTable(invoices,compact=false){return opTable(['Дата','Накладная / СДЭК','Товары',{label:'Сумма',right:true},'Оплата',{label:'Действия',right:true}],invoices.slice().sort(sortDesc).map(i=>invoiceRow(i,compact)),'Накладных пока нет. Добавьте первую накладную от поставщика.')}
 function renderDashboard(){let due=ops.suppliers.reduce((s,p)=>s+supplierTotals(p.id).open,0),adv=ops.suppliers.reduce((s,p)=>s+supplierTotals(p.id).advance,0),held=ops.suppliers.reduce((s,p)=>s+supplierTotals(p.id).reserved,0),transitValue=ops.suppliers.reduce((s,p)=>s+supplierTotals(p.id).transit,0),cR=balanceCash('RUB'),cU=balanceCash('USD'),cCard=balanceCash('CARD'),cAvito=balanceCash('AVITO');
@@ -1322,8 +1324,32 @@ function updateCdekStatus(id,status){
  const i=ops.invoices.find(x=>x.id===id);if(!i||i.isOpening||!CDEK_STATUS[status])return;
  i.status=status;i.statusCheckedAt=new Date().toISOString();i.statusSource='admin-manual';i.trackingVerified=false;opCommit('Статус '+i.number+': '+CDEK_STATUS[status]+(invoiceAccrued(i)?' · ранее начисленный долг сохранён':' · долг пока не начислен'));
 }
+// The discontinued Control Center used to own this approval. Keep the
+// mandatory supplier-invoice review directly in the invoice table.
+function approveSupplierInvoice(id){
+ const inv=ops.invoices.find(i=>i.id===id);
+ if(!inv?.submittedAt||inv.reviewStatus==='approved')return;
+ const fingerprint=JSON.stringify(inv);
+ askConfirm('Проверил накладную '+inv.number+' от '+supName(inv.supplierId)+
+  '? Товары и цены: '+cashFmt(inv.goodsCost||0,'USD')+', доставка: '+cashFmt(inv.deliveryCost||0,'USD')+
+  ', итог: '+cashFmt(inv.total,'USD')+'. Подтвердить накладную для последующего начисления? Деньги, касса и долг сейчас не меняются.',()=>{
+  const current=ops.invoices.find(i=>i.id===id);
+  if(!current||JSON.stringify(current)!==fingerprint){toast('Накладная изменилась. Проверь её заново.');return}
+  const previous=ops,next=JSON.parse(JSON.stringify(ops)),target=next.invoices.find(i=>i.id===id);
+  target.reviewStatus='approved';target.reviewedAt=new Date().toISOString();target.reviewedBy='owner';
+  if(!Array.isArray(next.auditTrail))next.auditTrail=[];
+  next.auditTrail.push({id:opId('evt'),at:target.reviewedAt,type:'review',recordId:id,summary:'Проверена накладная '+target.number,source:'owner'});
+  ops=next;
+  if(!saveOps()){
+   ops=previous;try{renderOps()}catch(_){}
+   toast('Подтверждение не удалось сохранить. Данные не изменены.');return;
+  }
+  try{renderOps()}catch(e){window.__landaReportError('Проверка накладной сохранена, но таблица не обновилась: '+(e.message||String(e)))}
+  toast('Накладная '+target.number+' проверена. Начисление выполняется отдельно.');
+ });
+}
 function chargeCdek(id){const i=ops.invoices.find(x=>x.id===id);if(!i||invoiceAccrued(i))return;
- if(i.submittedAt&&i.reviewStatus!=='approved'){toast('Сначала проверь и подтверди накладную поставщика в Центре контроля.');return}
+ if(i.submittedAt&&i.reviewStatus!=='approved'){toast('Сначала проверь состав и стоимость накладной, затем нажми «Проверить и подтвердить» в разделе накладных.');return}
  if(statusCode(i)!=='delivered'){toast('Начисление доступно только для статуса «Вручен»');return}
  if(!i.includeDelivery&&Number(i.deliveryCost)>0){toast('Это старая накладная без доставки в долге. Откройте «Изменить» и подтвердите новый итог с доставкой.');return}
   if(moneyCents(i.total)<=0){toast('Сначала нажмите «Изменить» и укажите стоимость товара/доставки в долларах');return}
@@ -1414,7 +1440,7 @@ function unchargeCdek(id){
 $('invoiceTable').addEventListener('change',e=>{let select=e.target.closest('[data-invoice-status]');if(select)updateCdekStatus(select.dataset.invoiceStatus,select.value)});
 $('supplierInvoices').addEventListener('change',e=>{let select=e.target.closest('[data-invoice-status]');if(select)updateCdekStatus(select.dataset.invoiceStatus,select.value)});
 $('dashboardInvoices').addEventListener('change',e=>{let select=e.target.closest('[data-invoice-status]');if(select)updateCdekStatus(select.dataset.invoiceStatus,select.value)});
-document.addEventListener('click',e=>{let ch=e.target.closest('[data-charge]');if(ch){chargeCdek(ch.dataset.charge);return}let undo=e.target.closest('[data-uncharge]');if(undo){unchargeCdek(undo.dataset.uncharge);return}});
+document.addEventListener('click',e=>{let confirmInvoice=e.target.closest('[data-approve-supplier-invoice]');if(confirmInvoice){approveSupplierInvoice(confirmInvoice.dataset.approveSupplierInvoice);return}let ch=e.target.closest('[data-charge]');if(ch){chargeCdek(ch.dataset.charge);return}let undo=e.target.closest('[data-uncharge]');if(undo){unchargeCdek(undo.dataset.uncharge);return}});
 
 function csvQuote(s){let str=String(s??'');if(/^[=+@\-\t\r]/.test(str)&&typeof s==='string')str="'"+str;return '"'+str.replace(/"/g,'""')+'"'}
 function exportOps(kind){let rows=[],name='';if(kind==='cash'){name='касса';rows=[['Дата','Счёт','Тип','Статья','Сумма','Курс ₽/$','После операции','Примечание']];for(let c of cashRows())rows.push([dateText(c.date),cashLabel(c.currency),cashKinds[c.kind],c.category,c.amount,c.rate||'',c.running,c.note||''])}
@@ -1633,6 +1659,12 @@ try{let k='landa_storage_check';localStorage.setItem(k,'ok');if(localStorage.get
  <div class="gh-note"><b>Единая синхронизация:</b> финансовые данные и накладные — через основную резервную копию; расходы, сверка товаров, объединения, «МойСклад» и приёмка паллетов — через отдельный файл того же приватного репозитория. <b>Включите «Автоматическая синхронизация».</b> На каждом личном устройстве один раз подключите GitHub и при необходимости включите «Запомнить токен» (не на общем компьютере). При конфликте одновременных правок одной записи система остановится, а не удалит данные.</div>
  <div class="gh-actions"><button type="button" class="btn" id="ghExtrasNow">↻ Проверить расходы и приёмку</button></div>
  <div id="ghExtraStatus" role="status" class="gh-message">Дополнительные данные: ожидание подключения GitHub.</div>
+ <details style="border:1px solid #dfe7ef;border-radius:10px;padding:12px">
+  <summary style="cursor:pointer;font-weight:650">Резервные копии этого устройства</summary>
+  <div class="gh-note">Автоматические финансовые копии сохраняются отдельно в браузере даже без «Центра контроля». Они не заменяют JSON-архив приёмки паллета и облачную синхронизацию.</div>
+  <div class="gh-actions"><button type="button" class="btn" id="lcMakeBackup">Сделать локальную копию</button><button type="button" class="btn" id="lcListBackups">Показать копии</button></div>
+  <div id="lcBackupStatus" role="status" class="gh-note"></div><div id="lcBackups" style="display:grid;gap:8px"></div>
+ </details>
  <div id="ghConflict"><strong style="font-size:13px">Локальные и облачные данные различаются</strong><p id="ghConflictText">Для защиты учёта автоматическая замена отключена. Выбери нужную версию.</p><div class="gh-actions"><button type="button" class="btn" id="ghLoad">Загрузить с GitHub</button><button type="button" class="btn btn-primary" id="ghMergeInvoices" title="Только когда прочие финансовые данные совпадают">Объединить новые накладные</button><button type="button" class="btn" id="ghForceUpload">Заменить данные GitHub текущими</button></div></div>
  <div class="gh-actions"><button class="btn" type="button" id="ghDownloadLocal">⇩ Скачать локальную JSON-копию</button><button class="btn" type="button" id="ghDisconnect">Отключить GitHub</button></div>
  <div class="gh-warning"><b>Безопасность:</b> используй только приватный репозиторий. Данные в нём хранятся обычным JSON, без шифрования. Токен не входит в резервные копии и не записывается внутрь HTML. Не отправляй токен в чат. Для постоянной работы после закрытия браузера потребуется включить «Запомнить токен».</div>
@@ -2014,7 +2046,6 @@ try{let k='landa_storage_check';localStorage.setItem(k,'ok');if(localStorage.get
  });
 })();
 </script>
-<script src="./js/landa-control-center.js" defer></script>
 <script src="./js/landa-local-backups.js" defer></script>
 <script type="module" src="./js/landa-receiving-ui.mjs"></script>
 <script type="module" src="./js/landa-pallet-ui.mjs"></script>
