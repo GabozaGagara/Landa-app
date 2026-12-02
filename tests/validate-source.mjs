@@ -29,7 +29,8 @@ for(const path of ['js/landa-control-center.js','js/landa-local-backups.js']){
  console.log('PASS',path,'JavaScript syntax');
 }
 const html=read('index.html');
-assert.match(html,/<script src="\.\/js\/landa-control-center\.js" defer><\/script>/);
+assert.doesNotMatch(html,/<script src="\.\/js\/landa-control-center\.js" defer><\/script>/);
+assert.match(html,/function approveSupplierInvoice\(id\)/);
 assert.match(html,/<script src="\.\/js\/landa-local-backups\.js" defer><\/script>/);
 const form=read('supplier.html');
 assert.match(form,/id="supplierOverview"/);
